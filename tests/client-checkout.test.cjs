@@ -402,6 +402,14 @@ test("a guest order asks for name and phone and never promises cashback", async 
   assert.equal(h.storage.has("milaCafeAddress"), false);
 });
 
+test("an order paid partly with balance shows only what is left to pay", () => {
+  const h = setup();
+  h.run(`showOrderConfirmation({ items: [], subtotal: 95, total: 95, wallet_used: 35, cashback_earned: 4.75,
+    payment_method: "Efectivo", delivery_type: "pickup" })`);
+  assert.match(h.element("#ticket-detail").innerHTML, /Total a pagar<\/span><span>\$60\.00/);
+  assert.match(decodeURIComponent(h.element("#btn-whatsapp").href), /Total a pagar: \$60\.00/);
+});
+
 test("retrying after a lost connection reuses the same order key", async () => {
   const h = setup();
   h.run("showOrderConfirmation = () => {}; console.error = () => {};");

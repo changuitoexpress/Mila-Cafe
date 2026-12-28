@@ -822,3 +822,12 @@ test("guest orders show the guest's own name and phone in the dashboard", () => 
   assert.match(h.$("#orders-list").textContent,/Leo · 5551112222\s+Invitado/);
   h.dom.window.close();
 });
+
+test("the dashboard shows the balance used and what is left to charge", () => {
+  const h = environment(true);
+  h.w.eval(`allOrders = [{id:"w1",user_id:"u",status:"pending",total:95,wallet_used:35,created_at:new Date().toISOString()}]; renderOrders();`);
+  const text = h.$("#orders-list").textContent;
+  assert.match(text,/Saldo usado\s*-\$35\.00/);
+  assert.match(text,/Por cobrar\s*\$60\.00/);
+  h.dom.window.close();
+});

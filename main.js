@@ -1165,6 +1165,11 @@ async function refreshCartPrices(availableBalance, useWallet) {
   updateCartSummary();
 }
 
+// La base guarda el total completo y el saldo usado por separado.
+function amountDue(order) {
+  return Number(order.total || 0) - Number(order.wallet_used || 0);
+}
+
 function buildWhatsappMessage(order) {
   const lines = [];
   lines.push(`🛍️ *Nuevo pedido — Mila Café*`);
@@ -1178,7 +1183,7 @@ function buildWhatsappMessage(order) {
   lines.push(`—————————————`);
   lines.push(`Subtotal: $${money(order.subtotal)}`);
   if (order.wallet_used > 0) lines.push(`Saldo de monedero aplicado: -$${money(order.wallet_used)}`);
-  lines.push(`*Total a pagar: $${money(order.total)}*`);
+  lines.push(`*Total a pagar: $${money(amountDue(order))}*`);
   lines.push(`Forma de pago: ${order.payment_method}`);
   if (order.delivery_type === "delivery") {
     lines.push(`Entrega a domicilio: ${order.fraccionamiento}, calle ${order.calle}, número ${order.numero}`);
@@ -1196,8 +1201,8 @@ function showOrderConfirmation(order) {
   $("#ticket-detail").innerHTML = `
     <div class="ticket-items">${(order.items || []).map((item) =>
       `<div class="order-item-detail"><strong>${item.qty} × ${window.MilaMedia.escape(item.name)}</strong>${window.MilaOptions.detailHtml(item)}</div>`).join("")}</div>
-    <div class="row"><span>Total a pagar</span><span>$${money(order.total)}</span></div>
-    <div class="row"><span>Saldo aplicado</span><span>-$${money(order.wallet_used)}</span></div>
+    ${order.wallet_used > 0 ? `<div class="row"><span>Saldo aplicado</span><span>-$${money(order.wallet_used)}</span></div>` : ""}
+    <div class="row"><span>Total a pagar</span><span>$${money(amountDue(order))}</span></div>
     <div class="row"><span>Forma de pago</span><span>${window.MilaMedia.escape(order.payment_method)}</span></div>
     <div class="row"><span>Entrega</span><span>${order.delivery_type === "delivery" ? "A domicilio" : "Pasar a recoger"}</span></div>
     ${order.guest ? "" : `<div class="row"><span>Cashback que ganarás</span><span>+$${money(order.cashback_earned)}</span></div>`}

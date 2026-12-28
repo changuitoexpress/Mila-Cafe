@@ -296,6 +296,8 @@ function renderOrders() {
           <div><span>Cliente</span><strong>${escape(customer.name || "Cliente")}${customer.phone ? ` · ${escape(customer.phone)}` : ""}</strong>${order.cliente_nombre ? " <small>Invitado</small>" : ""}</div>
           <div><span>Productos</span><div>${renderOrderProducts(order)}</div></div>
           <div><span>Total</span><strong>$${money(order.total)}</strong></div>
+          ${order.wallet_used > 0 ? `<div><span>Saldo usado</span><strong>-$${money(order.wallet_used)}</strong></div>
+          <div><span>Por cobrar</span><strong>$${money(order.total - order.wallet_used)}</strong></div>` : ""}
           <div><span>Forma de pago</span><strong>${escape(order.payment_method || "No indicada")}</strong></div>
           <div><span>Entrega</span><strong>${deliveryLabel(order)}</strong></div>
           <div><span>Dirección</span><strong>${escape(addressLabel(order))}</strong></div>
