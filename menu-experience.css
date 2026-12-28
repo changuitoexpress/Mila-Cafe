@@ -760,9 +760,7 @@ body :is(#modal-cart,#modal-ticket) .modal-title {
   box-shadow: var(--shadow);
 }
 #view-login .logo { width: min(240px, 78%); margin: 4px auto 18px; }
-#view-login .login-sub { margin-bottom: 32px; font-size: 14px; line-height: 1.7; }
-#view-login .field-label { font-size: 12px; }
-#view-login #btn-login { margin-top: 28px; min-height: 54px; }
+#view-login .login-sub { margin-bottom: 24px; font-size: 14px; line-height: 1.7; }
 #view-login .stain { border-width: 1px; opacity: .22; }
 #modal-ticket .ticket-stamp { width: 64px; height: 64px; margin: 8px auto 24px; border-color: var(--success); }
 #modal-ticket .ticket-stamp::after { color: var(--success); }

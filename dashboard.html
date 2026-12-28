@@ -40,6 +40,14 @@
         <button class="btn btn-primary" type="submit">Entrar</button>
         <p id="pin-error" class="error-text" role="alert"></p>
       </form>
+      <form id="admin-link-form" class="pin-form hidden" autocomplete="off">
+        <label for="admin-link-phone">Teléfono de tu cuenta de administrador</label>
+        <input id="admin-link-phone" class="input" type="tel" inputmode="numeric" placeholder="10 dígitos" required />
+        <label for="admin-link-pin">PIN de administrador</label>
+        <input id="admin-link-pin" class="input" type="password" inputmode="numeric" autocomplete="off" required />
+        <button class="btn btn-primary" type="submit">Unir mi correo y entrar</button>
+        <p id="admin-link-error" class="error-text" role="alert"></p>
+      </form>
       <a class="btn btn-secondary" href="index.html">Volver al menú</a>
     </section>
 
@@ -70,6 +78,13 @@
           <button id="enable-order-notifications" class="btn btn-secondary" type="button">Permitir notificaciones</button>
         </div>
       </div>
+
+      <section id="account-requests" class="account-requests hidden" aria-labelledby="account-requests-title">
+        <h2 id="account-requests-title">Cuentas por confirmar</h2>
+        <p>Confirma solo si el código te llegó por WhatsApp <strong>desde ese mismo teléfono</strong>.</p>
+        <div id="account-requests-list"></div>
+        <p id="account-requests-feedback" class="dashboard-feedback" role="status"></p>
+      </section>
 
       <section class="stats-grid" aria-label="Resumen del día">
         <article class="stat-card">

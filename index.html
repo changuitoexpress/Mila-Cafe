@@ -22,9 +22,9 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
 <link rel="stylesheet" href="theme.css" />
-<link rel="stylesheet" href="styles.css?v=home-shortcuts-3" />
+<link rel="stylesheet" href="styles.css?v=access-1" />
 <link rel="stylesheet" href="product-sheet.css" />
-<link rel="stylesheet" href="menu-experience.css?v=home-shortcuts-4" />
+<link rel="stylesheet" href="menu-experience.css?v=access-1" />
 <link rel="stylesheet" href="menu-motion.css" />
 </head>
 <body>
@@ -40,19 +40,53 @@
         <img class="brand-logo brand-logo-on-dark" src="brand/logo-crema.png" width="220" height="127" alt="Mila Café" loading="lazy" />
       </h1>
       <p class="login-sub">Tu menú, tu monedero y tu cashback en un solo lugar.</p>
-      <p id="login-mode-title" class="login-mode-title">Inicia sesión con tu teléfono</p>
 
-      <label class="field-label" for="phone-input">Tu número de teléfono</label>
-      <input id="phone-input" class="input" type="tel" placeholder="10 dígitos" maxlength="10" inputmode="numeric" />
+      <div id="access-loading" class="access-step" role="status"><p class="access-hint">Abriendo tu cuenta…</p></div>
 
-      <div id="login-name-fields" class="hidden">
+      <form id="access-email" class="access-step hidden" novalidate>
+        <h2 class="access-title">Entra con tu correo</h2>
+        <p id="access-returning" class="access-note hidden">¿Ya entrabas con tu teléfono? Tu cuenta y tu saldo siguen aquí. Entra con tu correo y los recuperas.</p>
+        <p class="access-hint">Te mandamos un código. No necesitas contraseña.</p>
+        <label class="field-label" for="email-input">Tu correo</label>
+        <input id="email-input" class="input" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="nombre@correo.com" aria-describedby="access-error" />
+        <button id="email-submit" class="btn btn-primary btn-block" type="submit">Enviarme un código</button>
+      </form>
+
+      <form id="access-code" class="access-step hidden" novalidate>
+        <h2 class="access-title">Revisa tu correo</h2>
+        <p class="access-hint">Enviamos un código a <strong id="code-email"></strong>. Si no lo ves, busca en spam.</p>
+        <label class="field-label" for="code-input">Código</label>
+        <input id="code-input" class="input access-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-describedby="access-error" />
+        <button id="code-submit" class="btn btn-primary btn-block" type="submit">Entrar</button>
+        <button id="code-resend" class="access-link" type="button">Enviar otro código</button>
+        <button id="code-back" class="access-link" type="button">Cambiar correo</button>
+      </form>
+
+      <form id="access-details" class="access-step hidden" novalidate>
+        <h2 class="access-title">Termina tu cuenta</h2>
+        <p class="access-hint">¿Ya tenías cuenta en Mila Café? Escribe el mismo teléfono para recuperar tu saldo.</p>
         <label class="field-label" for="name-input">Tu nombre</label>
-        <input id="name-input" class="input" type="text" placeholder="¿Cómo te llamamos?" />
+        <input id="name-input" class="input" type="text" autocomplete="name" maxlength="80" placeholder="¿Cómo te llamamos?" aria-describedby="access-error" />
+        <label class="field-label" for="phone-input">Tu teléfono</label>
+        <input id="phone-input" class="input" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" aria-describedby="access-error" />
+        <button id="details-submit" class="btn btn-primary btn-block" type="submit">Guardar y entrar</button>
+        <button id="details-back" class="access-link" type="button">Usar otro correo</button>
+      </form>
+
+      <div id="access-request" class="access-step hidden">
+        <h2 class="access-title">Encontramos tu cuenta</h2>
+        <p class="access-hint">Para cuidar tu saldo, mándanos este código por WhatsApp <strong>desde el teléfono que termina en <span id="request-phone"></span></strong>.</p>
+        <p id="request-code" class="access-request-code"></p>
+        <a id="request-whatsapp" class="btn btn-primary btn-block" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        <button id="request-check" class="btn btn-secondary btn-block" type="button">Ya me confirmaron</button>
+        <button id="request-back" class="access-link" type="button">Usar otro teléfono</button>
       </div>
 
-      <button id="btn-login" class="btn btn-primary btn-block" type="button">Iniciar sesión</button>
-      <p id="login-error" class="error-text" role="alert" aria-live="polite"></p>
-      <button id="login-mode-toggle" class="login-mode-toggle" type="button">¿No tienes cuenta? Crear cuenta</button>
+      <p id="access-error" class="error-text" role="alert"></p>
+      <div id="access-guest-area" class="access-guest-area hidden">
+        <button id="access-guest" class="btn btn-secondary btn-block" type="button">Pedir como invitado</button>
+        <p class="access-hint">Sin registro. Los pedidos de invitado no juntan cashback.</p>
+      </div>
     </div>
   </section>
 
@@ -109,7 +143,8 @@
       <div id="category-menu-list" class="category-menu-list"></div>
       <button id="menu-favorites" class="side-menu-item hidden" type="button">♡ Tus favoritos</button>
       <a id="admin-dashboard-link" class="side-menu-item admin-link hidden" href="dashboard.html">Panel de administración</a>
-      <button id="menu-logout" class="side-menu-item side-menu-logout" type="button">Cerrar sesión</button>
+      <button class="side-menu-item guest-only" type="button" data-open-access>Entrar o crear cuenta</button>
+      <button id="menu-logout" class="side-menu-item side-menu-logout account-only" type="button">Cerrar sesión</button>
     </aside>
 
     <!-- ============ VISTA: MENÚ ============ -->
@@ -125,7 +160,12 @@
           </button>
         </div>
       </div>
-      <section class="home-wallet-card" aria-labelledby="home-wallet-title">
+      <section class="guest-card guest-only" aria-labelledby="home-guest-title">
+        <h3 id="home-guest-title">Junta 5% en cada compra</h3>
+        <p>Entra con tu correo y guarda tu cashback para la próxima.</p>
+        <button class="btn btn-primary" type="button" data-open-access>Entrar o crear cuenta</button>
+      </section>
+      <section class="home-wallet-card account-only" aria-labelledby="home-wallet-title">
         <div class="home-wallet-top">
           <span class="home-wallet-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="14" rx="3"></rect><path d="M3.5 9h17M16 14h.01M7 6V4.5A1.5 1.5 0 0 1 8.5 3h9"></path></svg>
@@ -166,14 +206,19 @@
 
     <!-- ============ VISTA: MI CUENTA ============ -->
     <section id="view-cuenta" class="view">
-      <div class="wallet-card">
+      <section class="guest-card guest-only" aria-labelledby="guest-card-title">
+        <h2 id="guest-card-title">Estás como invitado</h2>
+        <p>Crea tu cuenta con tu correo y junta 5% de cashback en cada compra.</p>
+        <button class="btn btn-primary btn-block" type="button" data-open-access>Entrar o crear cuenta</button>
+      </section>
+      <div class="wallet-card account-only">
         <p class="eyebrow">Saldo disponible</p>
         <p class="wallet-amount">$<span id="wallet-balance">0.00</span></p>
         <p class="wallet-hint">Tu saldo se queda en la app y solo sirve para pagar futuras compras en Mila Café. No se entrega en efectivo.</p>
       </div>
-      <button id="btn-logout" class="btn btn-secondary btn-block account-logout" type="button">Cerrar sesión</button>
+      <button id="btn-logout" class="btn btn-secondary btn-block account-logout account-only" type="button">Cerrar sesión</button>
       <a id="admin-dashboard-account" class="btn btn-primary btn-block account-admin-link hidden" href="dashboard.html">Panel de administración</a>
-      <section class="saved-address-section" aria-labelledby="saved-address-title">
+      <section class="saved-address-section account-only" aria-labelledby="saved-address-title">
         <h3 id="saved-address-title" class="section-title">Mi dirección</h3>
         <p>Se usará para autocompletar tus pedidos a domicilio. Puedes cambiarla también en el carrito.</p>
         <form id="saved-address-form">
@@ -187,8 +232,8 @@
           <p id="address-feedback" role="status" aria-live="polite"></p>
         </form>
       </section>
-      <h3 class="section-title">Historial</h3>
-      <div id="transactions-list" class="tx-list">
+      <h3 class="section-title account-only">Historial</h3>
+      <div id="transactions-list" class="tx-list account-only">
         <p class="loading-text">Cargando historial…</p>
       </div>
     </section>
@@ -243,6 +288,15 @@
         </label>
       </div>
 
+      <section id="guest-fields" class="guest-fields hidden" aria-labelledby="guest-fields-title">
+        <h4 id="guest-fields-title" class="payment-title">Tus datos</h4>
+        <label class="field-label" for="guest-name">Tu nombre</label>
+        <input id="guest-name" class="input" type="text" autocomplete="name" maxlength="80" aria-describedby="guest-error" />
+        <label class="field-label" for="guest-phone">Tu teléfono</label>
+        <input id="guest-phone" class="input" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" aria-describedby="guest-error" />
+        <p id="guest-error" class="error-text" role="alert"></p>
+      </section>
+
       <h4 class="payment-title">Forma de pago</h4>
       <div id="payment-options" class="payment-options">
         <label class="payment-option"><input type="radio" name="payment" value="Efectivo" checked><span>Efectivo</span></label>
@@ -271,11 +325,12 @@
 
       <div class="cart-summary">
         <div class="cart-summary-row"><span>Subtotal</span><span id="cart-subtotal">$0.00</span></div>
-        <div class="cart-summary-row"><span>Ganarás de cashback (5%)</span><span id="cart-cashback">$0.00</span></div>
+        <div id="cart-cashback-row" class="cart-summary-row"><span>Ganarás de cashback (5%)</span><span id="cart-cashback">$0.00</span></div>
         <div class="cart-summary-row" id="cart-wallet-row" style="display:none;"><span>Saldo aplicado</span><span id="cart-wallet-used">-$0.00</span></div>
         <div class="cart-summary-row cart-total"><span>Total a pagar</span><span id="cart-total">$0.00</span></div>
       </div>
 
+      <button id="cart-access" class="access-link hidden" type="button" data-open-access>Entra con tu correo y junta 5% de cashback</button>
       <button id="btn-checkout" class="btn btn-primary btn-block">Confirmar pedido</button>
       <p id="checkout-error" class="error-text" role="alert"></p>
     </div>
@@ -317,8 +372,9 @@
   <script src="product-media.js"></script>
   <script src="product-customization.js"></script>
   <script src="client-product-sheet.js"></script>
+  <script src="customer-access.js"></script>
   <script src="menu-motion.js?v=home-shortcuts-2"></script>
-  <script src="main.js?v=home-shortcuts-2"></script>
+  <script src="main.js?v=access-1"></script>
   <script src="pwa.js"></script>
 </body>
 </html>

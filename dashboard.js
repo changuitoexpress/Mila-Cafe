@@ -279,7 +279,9 @@ function renderOrders() {
   const escape = window.MilaMedia.escape;
   list.innerHTML = orders.map((order) => {
     const status = normalizeStatus(order.status);
-    const profile = profileMap.get(order.user_id);
+    const customer = order.cliente_nombre
+      ? { name: order.cliente_nombre, phone: order.cliente_telefono }
+      : profileMap.get(order.user_id) || {};
     const actions = orderActions(order, status);
     return `
       <article class="order-card">
@@ -291,7 +293,7 @@ function renderOrders() {
           <span class="status-badge status-${escape(status)}">${escape(statusLabel(order, status))}</span>
         </div>
         <div class="order-card-grid">
-          <div><span>Cliente</span><strong>${escape(profile?.name || "Cliente")}${profile?.phone ? ` · ${escape(profile.phone)}` : ""}</strong></div>
+          <div><span>Cliente</span><strong>${escape(customer.name || "Cliente")}${customer.phone ? ` · ${escape(customer.phone)}` : ""}</strong>${order.cliente_nombre ? " <small>Invitado</small>" : ""}</div>
           <div><span>Productos</span><div>${renderOrderProducts(order)}</div></div>
           <div><span>Total</span><strong>$${money(order.total)}</strong></div>
           <div><span>Forma de pago</span><strong>${escape(order.payment_method || "No indicada")}</strong></div>
@@ -401,27 +403,66 @@ async function loadDashboard() {
   }
 }
 
-async function initDashboard() {
-  const session = getSession();
-  if (!session?.id) {
-    setAccessMessage("Inicia sesión desde el menú principal para continuar.");
-    return;
+// Quién abre el panel: primero la entrada con correo; si este dispositivo aún
+// tiene la sesión anterior, se usa mientras exista.
+async function findAdminProfile() {
+  const { data: auth } = await supabaseDashboardClient.auth.getSession();
+  if (auth?.session) {
+    const { data, error } = await supabaseDashboardClient.rpc("mi_cuenta");
+    if (error || !data?.ok) return { message: "No se pudo comprobar tu cuenta. Revisa tu internet y recarga la página." };
+    if (data.data?.is_admin === true) return { profile: data.data };
+    return { canLink: true, message: "Este correo todavía no está unido a una cuenta de administrador." };
   }
-
+  const session = getSession();
+  if (!session?.id) return { message: "Entra primero con tu correo desde el menú y vuelve a abrir el panel." };
   const { data: profile, error } = await supabaseDashboardClient
     .from("profiles")
     .select("id, name, is_admin")
     .eq("id", session.id)
-    .single();
-  if (error || !profile) {
-    setAccessMessage("No se pudo comprobar tu perfil de administrador.");
-    return;
-  }
-  if (profile.is_admin !== true) {
-    setAccessMessage("Este perfil no tiene permisos de administrador.");
-    return;
-  }
+    .maybeSingle();
+  if (error || !profile) return { message: "Entra primero con tu correo desde el menú y vuelve a abrir el panel." };
+  if (profile.is_admin !== true) return { message: "Este perfil no tiene permisos de administrador." };
+  return { profile };
+}
 
+async function linkAdmin(event) {
+  event.preventDefault();
+  const submit = $("#admin-link-form button[type=submit]");
+  const errorBox = $("#admin-link-error");
+  submit.disabled = true;
+  errorBox.textContent = "";
+  try {
+    const { data, error } = await supabaseDashboardClient.rpc("vincular_admin", {
+      p_phone: $("#admin-link-phone").value.replace(/\D/g, ""),
+      p_pin: $("#admin-link-pin").value.trim(),
+    });
+    if (error) throw new Error(error.message);
+    if (!data?.ok) { errorBox.textContent = data?.error || "No se pudo unir la cuenta."; return; }
+    $("#admin-link-form").classList.add("hidden");
+    askForPin(data.data);
+  } catch {
+    errorBox.textContent = "No pudimos conectar. Revisa tu internet e intenta otra vez.";
+  } finally {
+    $("#admin-link-pin").value = "";
+    submit.disabled = false;
+  }
+}
+
+async function initDashboard() {
+  const { profile, canLink, message } = await findAdminProfile();
+  if (profile) {
+    askForPin(profile);
+    return;
+  }
+  setAccessMessage(message);
+  if (canLink) {
+    $("#admin-link-form").addEventListener("submit", linkAdmin);
+    $("#admin-link-form").classList.remove("hidden");
+    $("#admin-link-phone").focus();
+  }
+}
+
+function askForPin(profile) {
   adminId = profile.id;
   $("#admin-name").textContent = profile.name || "Administrador";
   $("#pin-form").classList.remove("hidden");
@@ -460,6 +501,54 @@ async function initDashboard() {
 }
 
 let dashboardStarted = false;
+
+// ------------------------ CUENTAS POR CONFIRMAR ------------------------
+async function loadAccountRequests() {
+  if (!adminPin) return;
+  const { data, error } = await supabaseDashboardClient
+    .rpc("admin_account_requests", { p_admin_id: adminId, p_pin: adminPin });
+  if (error || !data?.ok) {
+    console.warn("No se pudieron cargar las cuentas por confirmar:", error || data?.error);
+    return;
+  }
+  renderAccountRequests(data.data || []);
+}
+
+function renderAccountRequests(requests) {
+  const escape = window.MilaMedia.escape;
+  $("#account-requests").classList.toggle("hidden", !requests.length);
+  $("#account-requests-list").innerHTML = requests.map((request) => `
+    <article class="account-request">
+      <div>
+        <strong>${escape(request.nombre || "Cliente")} · ${escape(request.telefono)}</strong>
+        <span>Correo: ${escape(request.correo)}</span>
+        <span>Código: <b class="account-request-code">${escape(request.codigo)}</b></span>
+        ${request.cambia_correo ? "<span>Esta cuenta ya usa otro correo. Si confirmas, lo cambia por este.</span>" : ""}
+      </div>
+      <div class="order-actions">
+        <button class="btn btn-primary" type="button" data-request-approve="true" data-request-id="${escape(request.id)}">Confirmar</button>
+        <button class="btn btn-secondary" type="button" data-request-approve="false" data-request-id="${escape(request.id)}">Rechazar</button>
+      </div>
+    </article>`).join("");
+  $("#account-requests-list").querySelectorAll("[data-request-id]").forEach((button) =>
+    button.addEventListener("click", () => resolveAccountRequest(button)));
+}
+
+async function resolveAccountRequest(button) {
+  const approve = button.dataset.requestApprove === "true";
+  const feedback = $("#account-requests-feedback");
+  if (approve && !window.confirm("¿El código te llegó por WhatsApp desde el mismo teléfono de la cuenta?")) return;
+  button.disabled = true;
+  try {
+    await adminRpc("admin_resolve_account_request", { p_request_id: button.dataset.requestId, p_aprobar: approve });
+    $("#dashboard-feedback").textContent = approve ? "Cuenta confirmada. Avísale al cliente." : "Solicitud rechazada.";
+    feedback.textContent = "";
+    await loadAccountRequests();
+  } catch (error) {
+    feedback.textContent = `No se pudo guardar: ${error.message}.`;
+    button.disabled = false;
+  }
+}
 
 function initChangePin() {
   const modal = $("#pin-modal");
@@ -516,14 +605,15 @@ async function startDashboard() {
   });
   if (typeof initCatalogAdmin === "function") initCatalogAdmin();
   initChangePin();
-  $("#refresh-dashboard").addEventListener("click", loadDashboard);
+  $("#refresh-dashboard").addEventListener("click", () => { loadDashboard(); loadAccountRequests(); });
   $("#status-filter").addEventListener("change", renderOrders);
   $("#delivery-filter").addEventListener("change", renderOrders);
-  $("#dashboard-logout").addEventListener("click", () => {
+  $("#dashboard-logout").addEventListener("click", async () => {
     if (reconnectTimer) window.clearTimeout(reconnectTimer);
     if (realtimeChannel) supabaseDashboardClient.removeChannel(realtimeChannel);
     localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem("milaCafeAddress");
+    try { await supabaseDashboardClient.auth.signOut({ scope: "local" }); } catch (error) { console.warn(error); }
     window.location.href = "index.html";
   });
   $("#enable-order-sound").addEventListener("click", async () => {
@@ -551,5 +641,7 @@ async function startDashboard() {
   await loadDashboard();
   updateAlertsStatus();
   connectOrderAlerts();
+  loadAccountRequests();
   window.setInterval(loadDashboard, 12000);
+  window.setInterval(loadAccountRequests, 60000);
 }

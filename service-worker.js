@@ -1,5 +1,5 @@
 // Solo archivos locales de la interfaz. Nunca interceptar datos de Supabase ni CDN externos.
-const STATIC_CACHE = "mila-static-v8";
+const STATIC_CACHE = "mila-static-v9";
 const STATIC_FILES = [
   "./",
   "./index.html",
@@ -10,6 +10,7 @@ const STATIC_FILES = [
   "./product-media.js",
   "./product-customization.js",
   "./client-product-sheet.js",
+  "./customer-access.js",
   "./product-sheet.css",
   "./menu-experience.css",
   "./menu-motion.css",
