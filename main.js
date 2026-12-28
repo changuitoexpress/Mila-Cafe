@@ -822,16 +822,17 @@ function renderProductCard(product) {
   card.dataset.productId = product.id;
   const isFavorite = favoriteProductIds.has(product.id);
   const firstPhoto = window.MilaMedia.urls(product)[0];
+  const escape = window.MilaMedia.escape;
   card.innerHTML = `
     <div class="product-image-wrap">
-      ${firstPhoto ? `<img class="product-image" src="${window.MilaMedia.escape(firstPhoto)}" alt="${window.MilaMedia.escape(product.name)}" loading="lazy" decoding="async" onerror="this.style.display='none'">` : '<div class="product-image-placeholder"></div>'}
+      ${firstPhoto ? `<img class="product-image" src="${escape(firstPhoto)}" alt="${escape(product.name)}" loading="lazy" decoding="async" onerror="this.style.display='none'">` : '<div class="product-image-placeholder"></div>'}
       <span class="card-glare" aria-hidden="true"></span>
       <button class="favorite-btn ${isFavorite ? "is-favorite" : ""}" type="button" aria-label="${isFavorite ? "Quitar de favoritos" : "Agregar a favoritos"}">${HEART_ICON}</button>
-      <button class="quick-add-btn" type="button" aria-label="Agregar ${product.name} al carrito">${PLUS_ICON}</button>
+      <button class="quick-add-btn" type="button" aria-label="Agregar ${escape(product.name)} al carrito">${PLUS_ICON}</button>
     </div>
-    <span class="cat">${product.category || "Café"}</span>
-    <h3>${product.name}</h3>
-    <p class="desc">${product.description || ""}</p>
+    <span class="cat">${escape(product.category || "Café")}</span>
+    <h3>${escape(product.name)}</h3>
+    <p class="desc">${escape(product.description)}</p>
     <div class="price-row">
       <span class="price">$${money(product.price)}</span>
       <span class="cashback-badge">Gana $${money((product.price * CASHBACK_PERCENT) / 100)} aquí (5%)</span>
@@ -1208,7 +1209,7 @@ function showOrderConfirmation(order) {
       `<div class="order-item-detail"><strong>${item.qty} × ${window.MilaMedia.escape(item.name)}</strong>${window.MilaOptions.detailHtml(item)}</div>`).join("")}</div>
     <div class="row"><span>Total a pagar</span><span>$${money(order.total)}</span></div>
     <div class="row"><span>Saldo aplicado</span><span>-$${money(order.wallet_used)}</span></div>
-    <div class="row"><span>Forma de pago</span><span>${order.payment_method}</span></div>
+    <div class="row"><span>Forma de pago</span><span>${window.MilaMedia.escape(order.payment_method)}</span></div>
     <div class="row"><span>Entrega</span><span>${order.delivery_type === "delivery" ? "A domicilio" : "Pasar a recoger"}</span></div>
     <div class="row"><span>Cashback que ganarás</span><span>+$${money(order.cashback_earned)}</span></div>
   `;
@@ -1276,7 +1277,7 @@ async function loadTransactions() {
     const positive = Number(tx.amount) >= 0;
     row.innerHTML = `
       <div>
-        <div class="tx-type">${labels[tx.type] || tx.type}</div>
+        <div class="tx-type">${window.MilaMedia.escape(labels[tx.type] || tx.type)}</div>
         <div class="tx-date">${new Date(tx.created_at).toLocaleString("es-MX")}</div>
       </div>
       <div class="${positive ? "tx-amount-positive" : "tx-amount-negative"}">

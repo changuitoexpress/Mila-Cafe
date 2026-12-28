@@ -684,3 +684,50 @@ test("a balance change found while Mi cuenta was closed still plays if the tab's
   assert.equal(balance.textContent, "10.00");
   h.dom.window.close();
 });
+
+test("the menu shows names, categories and descriptions exactly as they were written", () => {
+  const h = environment();
+  const written = '<b data-x>Té & "Pan"</b>';
+  h.fixture.sample = { ...product(), name: written, category: written, description: written };
+  h.w.sample = h.fixture.sample;
+  const card = h.w.eval("renderProductCard(sample)");
+  assert.equal(card.querySelector("[data-x]"), null);
+  assert.equal(card.querySelector("h3").textContent, written);
+  assert.equal(card.querySelector(".cat").textContent, written);
+  assert.equal(card.querySelector(".desc").textContent, written);
+  assert.equal(card.querySelector(".quick-add-btn").getAttribute("aria-label"), `Agregar ${written} al carrito`);
+  const empty = h.w.eval("renderProductCard({...sample, description: null})");
+  assert.equal(empty.querySelector(".desc").textContent, "");
+  h.dom.window.close();
+});
+
+test("the order confirmation and the wallet history show text exactly as it was written", async () => {
+  const h = environment();
+  const written = '<b data-x>Té & "Pan"</b>';
+  h.w.sample = { items: [{ qty: 1, name: written, price: 50 }], subtotal: 50, total: 50, payment_method: written };
+  h.w.eval("showOrderConfirmation(sample)");
+  assert.equal(h.$("#ticket-detail [data-x]"), null);
+  assert.ok(h.$("#ticket-detail").textContent.includes(written));
+  h.fixture.transactions = [{ user_id: "customer", type: written, amount: 1, created_at: new Date().toISOString() }];
+  await h.w.eval("loadTransactions()");
+  assert.equal(h.$("#transactions-list [data-x]"), null);
+  assert.equal(h.$("#transactions-list .tx-type").textContent, written);
+  h.dom.window.close();
+});
+
+test("the dashboard shows customer and delivery data exactly as they were written", () => {
+  const h = environment(true);
+  const written = '<b data-x>Té & "Pan"</b>';
+  h.w.sample = { id: "order-1", user_id: "u", status: "pending", total: 50, created_at: new Date().toISOString(),
+    delivery_type: "delivery", payment_method: written, fraccionamiento: written, calle: written, numero: written,
+    referencias: written, alergias: written };
+  h.w.person = { name: written, phone: written };
+  h.w.eval(`allOrders = [sample]; profileMap.set("u", person); productMap.set("p", {name: person.name});
+    orderItemsMap.set("order-1", [{quantity: 1, product_id: "p", unit_price: 50}]); renderOrders();`);
+  const card = h.$("#orders-list .order-card");
+  assert.equal(card.querySelector("[data-x]"), null);
+  // Nombre, teléfono, producto, pago, cuatro datos de dirección y alergias.
+  assert.equal(card.textContent.split(written).length - 1, 9);
+  assert.equal(card.querySelector('[data-order-action="stage"]').dataset.orderId, "order-1");
+  h.dom.window.close();
+});

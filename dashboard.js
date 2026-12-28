@@ -257,7 +257,7 @@ function renderOrderProducts(order) {
   const items = orderItemsMap.get(order.id) || [];
   if (!items.length) return "Productos no disponibles";
   return items
-    .map((item) => `<div class="order-item-detail"><strong>${item.quantity} × ${window.MilaMedia.escape(productMap.get(item.product_id)?.name || "Producto")} ($${money(item.unit_price)})</strong>${window.MilaOptions.detailHtml(item)}</div>`)
+    .map((item) => `<div class="order-item-detail"><strong>${window.MilaMedia.escape(item.quantity)} × ${window.MilaMedia.escape(productMap.get(item.product_id)?.name || "Producto")} ($${money(item.unit_price)})</strong>${window.MilaOptions.detailHtml(item)}</div>`)
     .join("");
 }
 
@@ -276,6 +276,7 @@ function renderOrders() {
     return;
   }
 
+  const escape = window.MilaMedia.escape;
   list.innerHTML = orders.map((order) => {
     const status = normalizeStatus(order.status);
     const profile = profileMap.get(order.user_id);
@@ -284,18 +285,18 @@ function renderOrders() {
       <article class="order-card">
         <div class="order-card-heading">
           <div>
-            <span class="order-id">Pedido #${String(order.id).slice(0, 8)}</span>
+            <span class="order-id">Pedido #${escape(String(order.id).slice(0, 8))}</span>
             <time>${formatDate(order.created_at)}</time>
           </div>
-          <span class="status-badge status-${status}">${statusLabel(order, status)}</span>
+          <span class="status-badge status-${escape(status)}">${escape(statusLabel(order, status))}</span>
         </div>
         <div class="order-card-grid">
-          <div><span>Cliente</span><strong>${profile?.name || "Cliente"}${profile?.phone ? ` · ${profile.phone}` : ""}</strong></div>
+          <div><span>Cliente</span><strong>${escape(profile?.name || "Cliente")}${profile?.phone ? ` · ${escape(profile.phone)}` : ""}</strong></div>
           <div><span>Productos</span><div>${renderOrderProducts(order)}</div></div>
           <div><span>Total</span><strong>$${money(order.total)}</strong></div>
-          <div><span>Forma de pago</span><strong>${order.payment_method || "No indicada"}</strong></div>
+          <div><span>Forma de pago</span><strong>${escape(order.payment_method || "No indicada")}</strong></div>
           <div><span>Entrega</span><strong>${deliveryLabel(order)}</strong></div>
-          <div><span>Dirección</span><strong>${addressLabel(order)}</strong></div>
+          <div><span>Dirección</span><strong>${escape(addressLabel(order))}</strong></div>
         </div>
         ${window.MilaOptions.allergies(order.alergias).length ? `<p class="allergy-alert"><strong>ALERGIAS:</strong> ${window.MilaMedia.escape(window.MilaOptions.allergies(order.alergias).join(", "))}</p>` : ""}
         ${actions}
@@ -326,6 +327,7 @@ function statusLabel(order, status) {
 
 function orderActions(order, status) {
   if (status !== "pending") return "";
+  const orderId = window.MilaMedia.escape(order.id);
   const isDelivery = order.delivery_type === "delivery";
   const flow = isDelivery ? DELIVERY_FLOW : PICKUP_FLOW;
   const index = flow.indexOf(order.etapa);
@@ -333,11 +335,11 @@ function orderActions(order, status) {
   const lastStage = flow[flow.length - 1];
   let primary;
   if (nextStage) {
-    primary = `<button class="btn btn-primary" type="button" data-order-action="stage" data-stage="${nextStage}" data-order-id="${order.id}">Marcar: ${STAGE_LABELS[nextStage]}</button>`;
+    primary = `<button class="btn btn-primary" type="button" data-order-action="stage" data-stage="${nextStage}" data-order-id="${orderId}">Marcar: ${STAGE_LABELS[nextStage]}</button>`;
   } else if (order.etapa === lastStage) {
-    primary = `<button class="btn btn-primary" type="button" data-order-action="redeem" data-order-id="${order.id}">${isDelivery ? "Pagado" : "Entregado y pagado"}</button>`;
+    primary = `<button class="btn btn-primary" type="button" data-order-action="redeem" data-order-id="${orderId}">${isDelivery ? "Pagado" : "Entregado y pagado"}</button>`;
   }
-  const cancel = `<button class="btn btn-secondary btn-danger-text" type="button" data-order-action="cancel" data-order-id="${order.id}">Cancelar pedido</button>`;
+  const cancel = `<button class="btn btn-secondary btn-danger-text" type="button" data-order-action="cancel" data-order-id="${orderId}">Cancelar pedido</button>`;
   return `<div class="order-actions">${primary || ""}${cancel}</div>`;
 }
 
