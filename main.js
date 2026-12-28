@@ -45,6 +45,7 @@ let categoryObserver = null;
 let menuSearch = "";
 let menuSearchVisible = true;
 let checkoutBusy = false;
+let checkoutAttempt = null; // clave del último intento de pedido
 let carouselResizeListenerAttached = false;
 
 // ============================================================
@@ -78,13 +79,15 @@ $$("[data-close]").forEach((btn) =>
 );
 
 // ============================================================
-// ACCESO — el cliente puede iniciar sesión o crear una cuenta por teléfono.
+// ACCESO — correo con código o invitado (ver customer-access.js).
 // ============================================================
-let customerAccessMode = "login";
-$("#btn-login").addEventListener("click", handleLogin);
-$("#login-mode-toggle").addEventListener("click", () => {
-  setCustomerAccessMode(customerAccessMode === "login" ? "register" : "login");
+window.MilaAccess.init(supabaseClient, {
+  whatsapp: RESTAURANT_WHATSAPP,
+  onAccount: enterAccount,
+  onGuest: enterGuest,
+  onSignedOut: sessionEnded,
 });
+$$("[data-open-access]").forEach((button) => button.addEventListener("click", openAccess));
 $("#btn-logout")?.addEventListener("click", handleLogout);
 $("#menu-toggle")?.addEventListener("click", openMenu);
 $("#menu-close")?.addEventListener("click", closeMenu);
@@ -127,91 +130,46 @@ ADDRESS_FIELDS.forEach((field) => {
 });
 $("#saved-address-form").addEventListener("submit", saveProfileAddress);
 
-function setCustomerAccessMode(mode) {
-  customerAccessMode = mode;
-  const registering = mode === "register";
-  $("#login-mode-title").textContent = registering ? "Crea tu cuenta" : "Inicia sesión con tu teléfono";
-  $("#login-name-fields").classList.toggle("hidden", !registering);
-  $("#btn-login").textContent = registering ? "Crear cuenta" : "Iniciar sesión";
-  $("#login-mode-toggle").textContent = registering
-    ? "¿Ya tienes cuenta? Inicia sesión"
-    : "¿No tienes cuenta? Crear cuenta";
-  $("#login-error").textContent = "";
+function enterAccount(profile) {
+  currentUser = { ...profile, guest: false };
+  saveSession();
+  return startApp();
 }
 
-async function handleLogin() {
-  let errorEl;
-  try {
-    const phone = $("#phone-input").value.trim();
-    const name = $("#name-input").value.trim();
-    const registering = customerAccessMode === "register";
-    errorEl = $("#login-error");
-    errorEl.textContent = "";
+function enterGuest() {
+  currentUser = { id: null, guest: true, name: "Invitado", phone: "", wallet_balance: 0 };
+  return startApp();
+}
 
-    if (!/^\d{10}$/.test(phone)) {
-      errorEl.textContent = "Escribe los 10 dígitos de tu teléfono, solo números.";
-      return;
-    }
+// La sesión venció en este dispositivo: se pide entrar otra vez sin perder el carrito.
+function sessionEnded() {
+  if (!currentUser?.id) return;
+  currentUser = null;
+  updateAdminLinks();
+  closeMenu();
+  ["#modal-cart", "#modal-product"].forEach(closeModal);
+  $("#app").classList.add("hidden");
+  $("#view-login").classList.add("active");
+  window.MilaAccess.show("email");
+}
 
-    // 1. Buscar si ya existe el perfil
-    let { data: existing, error: findErr } = await supabaseClient
-      .from("profiles")
-      .select("*")
-      .eq("phone", phone)
-      .maybeSingle();
+// El invitado puede entrar a mitad de su compra: el carrito se conserva.
+function openAccess() {
+  if (checkoutBusy) return;
+  closeMenu();
+  closeModal("#modal-cart");
+  window.MilaAccess.rememberGuest(false);
+  $("#app").classList.add("hidden");
+  $("#view-login").classList.add("active");
+  return window.MilaAccess.restore();
+}
 
-    if (findErr) {
-      console.error("Error de Supabase DB:", findErr);
-      throw findErr;
-    }
-
-    if (existing && registering) {
-      errorEl.textContent = "Este número ya está registrado. Por favor, inicia sesión.";
-      return;
-    }
-
-    if (existing) {
-      currentUser = existing;
-    } else {
-      if (!registering) {
-        errorEl.textContent = "No encontramos una cuenta con este número. Crea una cuenta primero.";
-        return;
-      }
-
-      // 2. Crear cuenta únicamente si el teléfono todavía no está registrado.
-      const { data: created, error: insertErr } = await supabaseClient
-        .from("profiles")
-        .insert({ phone, name: name || "Cliente Mila" })
-        .select()
-        .single();
-      if (insertErr?.code === "23505") {
-        // Otra solicitud pudo crear el mismo teléfono tras nuestra búsqueda.
-        // La restricción UNIQUE evita el duplicado; mantenemos el acceso actual.
-        const { data: duplicate, error: duplicateErr } = await supabaseClient
-          .from("profiles")
-          .select("*")
-          .eq("phone", phone)
-          .maybeSingle();
-        if (duplicateErr) throw duplicateErr;
-        if (!duplicate) throw insertErr;
-        errorEl.textContent = "Este número ya está registrado. Por favor, inicia sesión.";
-        return;
-      } else if (insertErr) {
-        console.error("Error de Supabase DB:", insertErr);
-        throw insertErr;
-      } else {
-        currentUser = created;
-      }
-    }
-
-    saveSession();
-    startApp();
-  } catch (err) {
-    console.error("Error en el inicio de sesión:", err);
-    if (errorEl) {
-      errorEl.textContent = "No pudimos conectar. Revisa tu conexión o las llaves de Supabase.";
-    }
-  }
+function applyAccountMode() {
+  const guest = currentUser?.guest === true;
+  $("#app").classList.toggle("is-guest", guest);
+  $("#guest-fields").classList.toggle("hidden", !guest);
+  $("#cart-access").classList.toggle("hidden", !guest);
+  $("#cart-cashback-row").classList.toggle("hidden", guest);
 }
 
 async function startApp() {
@@ -222,23 +180,26 @@ async function startApp() {
   menuSearchVisible = true;
   $("#menu-search-bar").classList.remove("hidden");
   $("#header-search").setAttribute("aria-expanded", "true");
+  applyAccountMode();
   renderWalletBalances(currentUser.wallet_balance);
   updateCustomerBottomNav("menu");
   $("#user-name-tag").textContent = currentUser.name || "Cliente Mila";
   updateAdminLinks();
   await loadFavorites();
   await loadProducts();
+  updateCartBadge();
   refreshWalletUI();
 }
 
 function saveSession() {
-  if (!currentUser) return;
+  if (!currentUser?.id) return;
 
   try {
     localStorage.setItem(
       SESSION_STORAGE_KEY,
       JSON.stringify({
         id: currentUser.id,
+        auth_id: currentUser.auth_id,
         phone: currentUser.phone,
         name: currentUser.name || "Cliente Mila",
         wallet_balance: currentUser.wallet_balance || 0,
@@ -251,22 +212,9 @@ function saveSession() {
 }
 
 function restoreSession() {
-  try {
-    const saved = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!saved) return;
-
-    const session = JSON.parse(saved);
-    if (!session || !session.id || !session.phone) {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-      return;
-    }
-
-    currentUser = session;
-    startApp();
-  } catch (err) {
-    console.warn("No se pudo restaurar la sesión guardada:", err);
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-  }
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || "null"); } catch { /* sesión dañada */ }
+  return window.MilaAccess.restore(cached);
 }
 
 function handleLogout() {
@@ -297,9 +245,10 @@ function handleLogout() {
   updateCartBadge();
   $("#app").classList.add("hidden");
   $("#view-login").classList.add("active");
-  $("#phone-input").value = "";
-  $("#name-input").value = "";
-  $("#login-error").textContent = "";
+  ["#email-input", "#code-input", "#phone-input", "#name-input", "#guest-name", "#guest-phone"]
+    .forEach((field) => { $(field).value = ""; });
+  window.MilaAccess.show("email");
+  return window.MilaAccess.forget();
 }
 
 async function updateAdminLinks() {
@@ -571,6 +520,7 @@ async function getSavedAddress() {
 }
 
 function writeSavedAddress(address) {
+  if (!currentUser?.id) return true; // El invitado no guarda dirección.
   try {
     localStorage.setItem(ADDRESS_STORAGE_KEY, JSON.stringify({ user_id: currentUser.id, ...address }));
     addressLookupUserId = currentUser.id;
@@ -598,7 +548,7 @@ async function autofillDeliveryAddress() {
 
 async function loadProfileAddress() {
   const userId = currentUser?.id;
-  if (profileAddressEdited) return;
+  if (!userId || profileAddressEdited) return;
   $("#address-feedback").textContent = "Cargando dirección…";
   try {
     const address = await getSavedAddress();
@@ -822,16 +772,17 @@ function renderProductCard(product) {
   card.dataset.productId = product.id;
   const isFavorite = favoriteProductIds.has(product.id);
   const firstPhoto = window.MilaMedia.urls(product)[0];
+  const escape = window.MilaMedia.escape;
   card.innerHTML = `
     <div class="product-image-wrap">
-      ${firstPhoto ? `<img class="product-image" src="${window.MilaMedia.escape(firstPhoto)}" alt="${window.MilaMedia.escape(product.name)}" loading="lazy" decoding="async" onerror="this.style.display='none'">` : '<div class="product-image-placeholder"></div>'}
+      ${firstPhoto ? `<img class="product-image" src="${escape(firstPhoto)}" alt="${escape(product.name)}" loading="lazy" decoding="async" onerror="this.style.display='none'">` : '<div class="product-image-placeholder"></div>'}
       <span class="card-glare" aria-hidden="true"></span>
       <button class="favorite-btn ${isFavorite ? "is-favorite" : ""}" type="button" aria-label="${isFavorite ? "Quitar de favoritos" : "Agregar a favoritos"}">${HEART_ICON}</button>
-      <button class="quick-add-btn" type="button" aria-label="Agregar ${product.name} al carrito">${PLUS_ICON}</button>
+      <button class="quick-add-btn" type="button" aria-label="Agregar ${escape(product.name)} al carrito">${PLUS_ICON}</button>
     </div>
-    <span class="cat">${product.category || "Café"}</span>
-    <h3>${product.name}</h3>
-    <p class="desc">${product.description || ""}</p>
+    <span class="cat">${escape(product.category || "Café")}</span>
+    <h3>${escape(product.name)}</h3>
+    <p class="desc">${escape(product.description)}</p>
     <div class="price-row">
       <span class="price">$${money(product.price)}</span>
       <span class="cashback-badge">Gana $${money((product.price * CASHBACK_PERCENT) / 100)} aquí (5%)</span>
@@ -850,7 +801,11 @@ function renderProductCard(product) {
 }
 
 async function toggleFavorite(product, button) {
-  if (!currentUser?.id || button.disabled) return;
+  if (button.disabled) return;
+  if (!currentUser?.id) {
+    showToast("Entra con tu correo para guardar tus favoritos.");
+    return;
+  }
 
   const wasFavorite = favoriteProductIds.has(product.id);
   button.disabled = true;
@@ -1056,12 +1011,14 @@ function updateCartSummary() {
 }
 
 // ============================================================
-// CHECKOUT — crea la orden + sus items y genera la confirmación del pedido
-// El cashback se calcula solo (trigger en Supabase).
+// CHECKOUT — la función crear_pedido guarda todo junto; los precios y el
+// cashback salen de la base. Aquí solo se manda lo que eligió el cliente.
 // El saldo NO se descuenta aquí: se descuenta hasta que el
 // administrador confirme el pedido en el dashboard (función redeem_order).
 // ============================================================
 $("#btn-checkout").addEventListener("click", handleCheckout);
+["#guest-name", "#guest-phone"].forEach((field) =>
+  $(field).addEventListener("input", () => { $("#guest-error").textContent = ""; }));
 
 async function handleCheckout() {
   if (checkoutBusy || !cart.length) return;
@@ -1078,6 +1035,17 @@ async function handleCheckout() {
     return;
   }
   $("#payment-error").textContent = "";
+  const guest = currentUser.guest === true
+    ? { name: $("#guest-name").value.trim(), phone: window.MilaAccess.cleanPhone($("#guest-phone").value) }
+    : null;
+  $("#guest-error").textContent = "";
+  if (guest && (!guest.name || !window.MilaAccess.isPhone(guest.phone))) {
+    $("#guest-error").textContent = guest.name
+      ? "Escribe los 10 dígitos de tu teléfono."
+      : "Escribe tu nombre para tu pedido.";
+    $(guest.name ? "#guest-phone" : "#guest-name").focus();
+    return;
+  }
   const delivery = {
     fraccionamiento: $("#delivery-fraccionamiento")?.value.trim() || "",
     calle: $("#delivery-calle")?.value.trim() || "",
@@ -1110,38 +1078,36 @@ async function handleCheckout() {
       const errors = window.MilaOptions.validate(groups.get(line.product.id) || [], line.opciones);
       if (errors.length) throw new Error(`${line.product.name}: ${errors[0].message} Quita esta línea y agrégala otra vez.`);
     });
-    // 1. Crear la orden (pending)
-    const { data: order, error: orderErr } = await supabaseClient
-      .from("orders")
-      .insert({
-        user_id: currentUser.id,
-        wallet_used: walletUsed,
-        payment_method: paymentMethod,
-        delivery_type: deliveryType,
-        fraccionamiento: deliveryType === "delivery" ? delivery.fraccionamiento : null,
-        calle: deliveryType === "delivery" ? delivery.calle : null,
-        numero: deliveryType === "delivery" ? delivery.numero : null,
-        alergias: checkoutLines.filter((line) => line.alergias.length)
-          .map((line) => `${line.product.name}: ${line.alergias.join(", ")}`).join("\n") || null,
-      })
-      .select()
-      .single();
+    // La misma clave en un reintento devuelve el mismo pedido, no otro.
+    const payload = {
+      p_items: checkoutLines.map((c) => ({
+        product_id: c.product.id,
+        quantity: c.qty,
+        option_ids: c.opciones.map((option) => option.option_id),
+        notas: c.notas || "",
+        alergias: c.alergias,
+      })),
+      p_total_esperado: Number((subtotal - walletUsed).toFixed(2)),
+      p_payment_method: paymentMethod,
+      p_delivery_type: deliveryType,
+      p_fraccionamiento: deliveryType === "delivery" ? delivery.fraccionamiento : null,
+      p_calle: deliveryType === "delivery" ? delivery.calle : null,
+      p_numero: deliveryType === "delivery" ? delivery.numero : null,
+      p_usar_saldo: walletUsed > 0,
+      p_nombre: guest?.name || null,
+      p_telefono: guest?.phone || null,
+    };
+    const fingerprint = JSON.stringify([currentUser.id, payload]);
+    if (checkoutAttempt?.fingerprint !== fingerprint) checkoutAttempt = { fingerprint, key: newOrderKey() };
+    const { data: result, error: orderErr } = await supabaseClient
+      .rpc("crear_pedido", { p_clave: checkoutAttempt.key, ...payload });
     if (orderErr) throw orderErr;
-
-    // 2. Insertar los productos del carrito (esto dispara el trigger
-    //    que calcula total y cashback_earned en la tabla orders)
-    const itemsPayload = checkoutLines.map((c) => ({
-      order_id: order.id,
-      product_id: c.product.id,
-      quantity: c.qty,
-      unit_price: window.MilaOptions.unitPrice(c),
-      cashback_percent: CASHBACK_PERCENT,
-      opciones: c.opciones,
-      notas: c.notas || "",
-      alergias: c.alergias,
-    }));
-    const { error: itemsErr } = await supabaseClient.from("order_items").insert(itemsPayload);
-    if (itemsErr) throw itemsErr;
+    if (!result?.ok) {
+      if (result?.cambio) await refreshCartPrices(result.saldo_disponible, useWallet);
+      throw new Error(result?.error || "Intenta de nuevo.");
+    }
+    checkoutAttempt = null;
+    const finalOrder = result.data;
     if (deliveryType === "delivery") {
       const saved = writeSavedAddress(delivery);
       if (!saved) showToast("Pedido registrado, pero no se pudo guardar la dirección en este dispositivo.");
@@ -1152,16 +1118,10 @@ async function handleCheckout() {
       $("#address-feedback").textContent = saved ? "Dirección actualizada." : "No se pudo guardar la dirección en este dispositivo.";
     }
 
-    // 3. Releer la orden ya con total/cashback calculados por el trigger
-    const { data: finalOrder, error: reErr } = await supabaseClient
-      .from("orders")
-      .select("*")
-      .eq("id", order.id)
-      .single();
-    if (reErr) throw reErr;
-
     finalOrder.items = cartSnapshot;
     finalOrder.subtotal = subtotal;
+    finalOrder.customer = guest || { name: currentUser.name, phone: currentUser.phone };
+    finalOrder.guest = Boolean(guest);
     showOrderConfirmation(finalOrder);
     cart = [];
     updateCartBadge();
@@ -1176,10 +1136,45 @@ async function handleCheckout() {
   }
 }
 
+// Los celulares con navegador antiguo no tienen randomUUID.
+function newOrderKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
+// Si cambió un precio, el carrito muestra el nuevo antes de volver a confirmar.
+async function refreshCartPrices(availableBalance, useWallet) {
+  const ids = [...new Set(cart.map((line) => line.product.id))];
+  const { data } = await supabaseClient.from("products").select("id, price").in("id", ids);
+  const groups = await window.MilaOptions.load(supabaseClient, ids);
+  const prices = new Map((data || []).map((row) => [row.id, row.price]));
+  cart.forEach((line) => {
+    if (prices.has(line.product.id)) line.product.price = prices.get(line.product.id);
+    const current = (groups.get(line.product.id) || []).flatMap((group) => group.options);
+    line.opciones.forEach((option) => {
+      const match = current.find((row) => row.id === option.option_id);
+      if (match) option.precio_extra = Number(match.precio_extra || 0);
+    });
+    line.unitPrice = null;
+    line.unitPrice = window.MilaOptions.unitPrice(line);
+  });
+  if (useWallet && availableBalance != null) currentUser.wallet_balance = Number(availableBalance);
+  renderCart();
+  $("#use-wallet-checkbox").checked = useWallet && Number(currentUser.wallet_balance) > 0;
+  updateCartSummary();
+}
+
+// La base guarda el total completo y el saldo usado por separado.
+function amountDue(order) {
+  return Number(order.total || 0) - Number(order.wallet_used || 0);
+}
+
 function buildWhatsappMessage(order) {
   const lines = [];
   lines.push(`🛍️ *Nuevo pedido — Mila Café*`);
-  lines.push(`Cliente: ${currentUser.name || "Cliente"} (${currentUser.phone})`);
+  const customer = order.customer || currentUser;
+  lines.push(`Cliente: ${customer.name || "Cliente"} (${customer.phone})${order.guest ? " · Invitado" : ""}`);
   lines.push(`—————————————`);
   order.items.forEach((it) => {
     lines.push(`${it.qty}x ${it.name} — $${money(it.price * it.qty)}`);
@@ -1188,14 +1183,14 @@ function buildWhatsappMessage(order) {
   lines.push(`—————————————`);
   lines.push(`Subtotal: $${money(order.subtotal)}`);
   if (order.wallet_used > 0) lines.push(`Saldo de monedero aplicado: -$${money(order.wallet_used)}`);
-  lines.push(`*Total a pagar: $${money(order.total)}*`);
+  lines.push(`*Total a pagar: $${money(amountDue(order))}*`);
   lines.push(`Forma de pago: ${order.payment_method}`);
   if (order.delivery_type === "delivery") {
     lines.push(`Entrega a domicilio: ${order.fraccionamiento}, calle ${order.calle}, número ${order.numero}`);
   } else {
     lines.push("Entrega: Pasar a recoger");
   }
-  lines.push(`Cashback que ganará: $${money(order.cashback_earned)}`);
+  if (!order.guest) lines.push(`Cashback que ganará: $${money(order.cashback_earned)}`);
   return lines.join("\n");
 }
 
@@ -1206,11 +1201,11 @@ function showOrderConfirmation(order) {
   $("#ticket-detail").innerHTML = `
     <div class="ticket-items">${(order.items || []).map((item) =>
       `<div class="order-item-detail"><strong>${item.qty} × ${window.MilaMedia.escape(item.name)}</strong>${window.MilaOptions.detailHtml(item)}</div>`).join("")}</div>
-    <div class="row"><span>Total a pagar</span><span>$${money(order.total)}</span></div>
-    <div class="row"><span>Saldo aplicado</span><span>-$${money(order.wallet_used)}</span></div>
-    <div class="row"><span>Forma de pago</span><span>${order.payment_method}</span></div>
+    ${order.wallet_used > 0 ? `<div class="row"><span>Saldo aplicado</span><span>-$${money(order.wallet_used)}</span></div>` : ""}
+    <div class="row"><span>Total a pagar</span><span>$${money(amountDue(order))}</span></div>
+    <div class="row"><span>Forma de pago</span><span>${window.MilaMedia.escape(order.payment_method)}</span></div>
     <div class="row"><span>Entrega</span><span>${order.delivery_type === "delivery" ? "A domicilio" : "Pasar a recoger"}</span></div>
-    <div class="row"><span>Cashback que ganarás</span><span>+$${money(order.cashback_earned)}</span></div>
+    ${order.guest ? "" : `<div class="row"><span>Cashback que ganarás</span><span>+$${money(order.cashback_earned)}</span></div>`}
   `;
 
   const waText = encodeURIComponent(buildWhatsappMessage(order));
@@ -1223,6 +1218,7 @@ function showOrderConfirmation(order) {
 // MI CUENTA — saldo e historial
 // ============================================================
 async function refreshWalletUI() {
+  if (!currentUser?.id) return;
   const { data, error } = await supabaseClient
     .from("profiles")
     .select("wallet_balance, is_admin, name, phone")
@@ -1251,6 +1247,7 @@ function renderWalletBalances(balance) {
 
 async function loadTransactions() {
   const list = $("#transactions-list");
+  if (!currentUser?.id) return;
   const { data, error } = await supabaseClient
     .from("transactions")
     .select("*")
@@ -1276,7 +1273,7 @@ async function loadTransactions() {
     const positive = Number(tx.amount) >= 0;
     row.innerHTML = `
       <div>
-        <div class="tx-type">${labels[tx.type] || tx.type}</div>
+        <div class="tx-type">${window.MilaMedia.escape(labels[tx.type] || tx.type)}</div>
         <div class="tx-date">${new Date(tx.created_at).toLocaleString("es-MX")}</div>
       </div>
       <div class="${positive ? "tx-amount-positive" : "tx-amount-negative"}">

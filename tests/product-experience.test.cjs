@@ -59,8 +59,15 @@ function environment(admin = false) {
       };
       return chain;
     },
+    auth: {
+      // En el menú cada prueba pone su cliente a mano: el arranque no debe cambiarlo.
+      getSession() { return admin ? Promise.resolve({data:{session:fixture.session || null}}) : new Promise(() => {}); },
+      async signOut() { return {error:null}; },
+      onAuthStateChange() {},
+    },
     async rpc(name, args) {
       rpcCalls.push({name,args});
+      if (fixture.rpc?.[name]) return {data:fixture.rpc[name](args),error:null};
       if (rpcFailure) { const message = rpcFailure; rpcFailure = null; return {data:{ok:false,error:message},error:null}; }
       let data;
       if (name === "admin_set_product_active") {
@@ -118,6 +125,7 @@ function environment(admin = false) {
     w.AdminOptions.init();
   } else {
     w.eval(read("client-product-sheet.js"));
+    w.eval(read("customer-access.js"));
     w.eval(read("menu-motion.js"));
     w.eval(read("main.js"));
     w.eval('currentUser = {id:"customer",name:"Prueba",phone:"0000000000",wallet_balance:0}; cart = [];');
@@ -268,7 +276,7 @@ test("equal-priced different options remain separate; selection order does not c
   h.dom.window.close();
 });
 
-test("checkout persists multiple lines, full snapshots, combined allergies and 5% on extras", async () => {
+test("checkout sends every line with its own options, notes and allergies", async () => {
   const h = environment();
   h.w.eval(`const p = ${JSON.stringify(product())};
     const groups = [{id:"milk",obligatorio:true,max_opciones:1,options:[{id:"oat"},{id:"whole"}]}];
@@ -277,14 +285,17 @@ test("checkout persists multiple lines, full snapshots, combined allergies and 5
     addProductToCart(p,1,{opciones:[{group_id:"milk",grupo:"Tipo de leche",option_id:"whole",nombre:"Entera",precio_extra:0}],notas:"Frío",alergias:["Sin gluten"]});
     openCart();`);
   assert.equal(h.$("#cart-cashback").textContent,"$9.50");
+  h.fixture.rpc = {crear_pedido: () => ({ok:true,data:{id:"order",total:190,cashback_earned:9.5,wallet_used:0}})};
   await h.w.eval("handleCheckout()");
-  assert.equal(h.fixture.order_items.length,2);
-  assert.equal(h.fixture.order_items[0].unit_price,70);
-  assert.equal(h.fixture.order_items[0].quantity,2);
-  assert.equal(h.fixture.order_items[0].cashback_percent,5);
-  assert.equal(h.fixture.order_items[0].notas,"Caliente");
-  assert.equal(h.fixture.order_items[1].notas,"Frío");
-  assert.equal(h.fixture.orders[0].alergias,"Latte: Sin lácteos\nLatte: Sin gluten");
+  const order = h.rpcCalls.find((call) => call.name === "crear_pedido").args;
+  assert.equal(order.p_items.length,2);
+  assert.equal(order.p_total_esperado,190);
+  assert.equal(order.p_items[0].quantity,2);
+  assert.deepEqual([...order.p_items[0].option_ids],["oat"]);
+  assert.equal(order.p_items[0].notas,"Caliente");
+  assert.equal(order.p_items[1].notas,"Frío");
+  assert.deepEqual([...order.p_items[0].alergias],["Sin lácteos"]);
+  assert.deepEqual([...order.p_items[1].alergias],["Sin gluten"]);
   assert.match(h.$("#ticket-detail").textContent,/Avena/);
   assert.match(h.$("#ticket-detail").textContent,/Frío/);
   const whatsapp = decodeURIComponent(h.$("#btn-whatsapp").href);
@@ -302,8 +313,7 @@ test("checkout rechecks active catalog and blocks removed options without creati
     addProductToCart(p,1,{opciones:[{group_id:"milk",option_id:"oat",nombre:"Avena",precio_extra:20}]});`);
   h.fixture.options[0].activo = false;
   await h.w.eval("handleCheckout()");
-  assert.equal(h.fixture.orders.length,0);
-  assert.equal(h.fixture.order_items.length,0);
+  assert.equal(h.rpcCalls.length,0);
   assert.match(h.$("#checkout-error").textContent,/ya no está disponible/);
   assert.equal(h.$("#btn-checkout").disabled,false);
   h.dom.window.close();
@@ -682,5 +692,142 @@ test("a balance change found while Mi cuenta was closed still plays if the tab's
   h.w.MilaMotion.walletChanged(balance, 10, 10);
   assert.equal(h.$(".wallet-delta").textContent, "+$10.00");
   assert.equal(balance.textContent, "10.00");
+  h.dom.window.close();
+});
+
+test("the menu shows names, categories and descriptions exactly as they were written", () => {
+  const h = environment();
+  const written = '<b data-x>Té & "Pan"</b>';
+  h.fixture.sample = { ...product(), name: written, category: written, description: written };
+  h.w.sample = h.fixture.sample;
+  const card = h.w.eval("renderProductCard(sample)");
+  assert.equal(card.querySelector("[data-x]"), null);
+  assert.equal(card.querySelector("h3").textContent, written);
+  assert.equal(card.querySelector(".cat").textContent, written);
+  assert.equal(card.querySelector(".desc").textContent, written);
+  assert.equal(card.querySelector(".quick-add-btn").getAttribute("aria-label"), `Agregar ${written} al carrito`);
+  const empty = h.w.eval("renderProductCard({...sample, description: null})");
+  assert.equal(empty.querySelector(".desc").textContent, "");
+  h.dom.window.close();
+});
+
+test("the order confirmation and the wallet history show text exactly as it was written", async () => {
+  const h = environment();
+  const written = '<b data-x>Té & "Pan"</b>';
+  h.w.sample = { items: [{ qty: 1, name: written, price: 50 }], subtotal: 50, total: 50, payment_method: written };
+  h.w.eval("showOrderConfirmation(sample)");
+  assert.equal(h.$("#ticket-detail [data-x]"), null);
+  assert.ok(h.$("#ticket-detail").textContent.includes(written));
+  h.fixture.transactions = [{ user_id: "customer", type: written, amount: 1, created_at: new Date().toISOString() }];
+  await h.w.eval("loadTransactions()");
+  assert.equal(h.$("#transactions-list [data-x]"), null);
+  assert.equal(h.$("#transactions-list .tx-type").textContent, written);
+  h.dom.window.close();
+});
+
+test("the dashboard shows customer and delivery data exactly as they were written", () => {
+  const h = environment(true);
+  const written = '<b data-x>Té & "Pan"</b>';
+  h.w.sample = { id: "order-1", user_id: "u", status: "pending", total: 50, created_at: new Date().toISOString(),
+    delivery_type: "delivery", payment_method: written, fraccionamiento: written, calle: written, numero: written,
+    referencias: written, alergias: written };
+  h.w.person = { name: written, phone: written };
+  h.w.eval(`allOrders = [sample]; profileMap.set("u", person); productMap.set("p", {name: person.name});
+    orderItemsMap.set("order-1", [{quantity: 1, product_id: "p", unit_price: 50}]); renderOrders();`);
+  const card = h.$("#orders-list .order-card");
+  assert.equal(card.querySelector("[data-x]"), null);
+  // Nombre, teléfono, producto, pago, cuatro datos de dirección y alergias.
+  assert.equal(card.textContent.split(written).length - 1, 9);
+  assert.equal(card.querySelector('[data-order-action="stage"]').dataset.orderId, "order-1");
+  h.dom.window.close();
+});
+
+test("a changed price updates the cart and waits for a new confirmation", async () => {
+  const h = environment();
+  h.fixture.option_groups[0].obligatorio = false;
+  h.w.eval(`const p = ${JSON.stringify(product())}; addProductToCart(p,2); openCart();`);
+  h.fixture.products[0].price = 60;
+  h.fixture.rpc = {crear_pedido: () => ({ok:false,cambio:true,error:"Cambió un precio del menú."})};
+  await h.w.eval("handleCheckout()");
+  assert.equal(h.$("#cart-total").textContent,"$120.00");
+  assert.match(h.$("#checkout-error").textContent,/Cambió un precio/);
+  assert.equal(h.w.eval("cart.length"),1);
+  assert.ok(h.$("#modal-ticket").classList.contains("hidden"));
+  h.dom.window.close();
+});
+
+test("guest mode shows the invitation and hides wallet, history and favorites writes", () => {
+  const h = environment();
+  h.w.eval('currentUser = {id:null,guest:true,name:"Invitado",phone:"",wallet_balance:0}; applyAccountMode();');
+  assert.ok(h.$("#app").classList.contains("is-guest"));
+  assert.equal(h.$("#guest-fields").classList.contains("hidden"),false);
+  assert.ok(h.$("#cart-cashback-row").classList.contains("hidden"));
+  h.w.eval('toggleFavorite({id:"p"}, document.createElement("button"))');
+  assert.match(h.$("#toast").textContent,/Entra con tu correo/);
+  assert.equal(h.calls.some((call) => call.table === "favorites"),false);
+  h.dom.window.close();
+});
+
+test("the dashboard opens with the email session and joins an administrator only with their PIN", async () => {
+  const h = environment(true);
+  h.w.eval("adminId = null; adminPin = null;");
+  h.fixture.session = {user:{id:"auth-a"}};
+  h.fixture.rpc = {
+    mi_cuenta: () => ({ok:true,data:null}),
+    vincular_admin: ({p_pin}) => p_pin === "good" ? {ok:true,data:{id:"boss",name:"Dueña",is_admin:true}} : {ok:false,error:"Teléfono o PIN incorrecto"},
+  };
+  await h.w.eval("initDashboard()");
+  assert.equal(h.$("#admin-link-form").classList.contains("hidden"),false);
+  assert.ok(h.$("#pin-form").classList.contains("hidden"));
+  const join = async (pin) => {
+    h.$("#admin-link-phone").value = "1234567890";
+    h.$("#admin-link-pin").value = pin;
+    h.$("#admin-link-form").dispatchEvent(new h.w.Event("submit",{cancelable:true}));
+    await h.flush();
+  };
+  await join("bad");
+  assert.match(h.$("#admin-link-error").textContent,/incorrecto/);
+  assert.equal(h.w.eval("adminId"),null);
+  await join("good");
+  assert.equal(h.w.eval("adminId"),"boss");
+  assert.equal(h.$("#pin-form").classList.contains("hidden"),false);
+  h.dom.window.close();
+});
+
+test("the dashboard lists accounts to confirm and resolves them with the PIN", async () => {
+  const h = environment(true);
+  let pending = [{id:"r1",codigo:"048213",nombre:'<b data-x>Ana</b>',telefono:"1234567890",correo:"ana@correo.com",cambia_correo:false}];
+  h.fixture.rpc = {
+    admin_account_requests: () => ({ok:true,data:pending}),
+    admin_resolve_account_request: () => { pending = []; return {ok:true,data:{}}; },
+  };
+  await h.w.eval("loadAccountRequests()");
+  assert.equal(h.$("#account-requests").classList.contains("hidden"),false);
+  assert.equal(h.$("#account-requests-list [data-x]"),null);
+  assert.match(h.$("#account-requests-list").textContent,/048213/);
+  h.$('[data-request-approve="true"]').click();
+  await h.flush();
+  const call = h.rpcCalls.find((row) => row.name === "admin_resolve_account_request").args;
+  assert.equal(call.p_request_id,"r1");
+  assert.equal(call.p_aprobar,true);
+  assert.equal(call.p_pin,"123456");
+  assert.ok(h.$("#account-requests").classList.contains("hidden"));
+  h.dom.window.close();
+});
+
+test("guest orders show the guest's own name and phone in the dashboard", () => {
+  const h = environment(true);
+  h.w.eval(`allOrders = [{id:"g1",user_id:"shared",status:"pending",total:50,created_at:new Date().toISOString(),cliente_nombre:"Leo",cliente_telefono:"5551112222"}];
+    profileMap.set("shared",{name:"Invitado",phone:"invitado"}); renderOrders();`);
+  assert.match(h.$("#orders-list").textContent,/Leo · 5551112222\s+Invitado/);
+  h.dom.window.close();
+});
+
+test("the dashboard shows the balance used and what is left to charge", () => {
+  const h = environment(true);
+  h.w.eval(`allOrders = [{id:"w1",user_id:"u",status:"pending",total:95,wallet_used:35,created_at:new Date().toISOString()}]; renderOrders();`);
+  const text = h.$("#orders-list").textContent;
+  assert.match(text,/Saldo usado\s*-\$35\.00/);
+  assert.match(text,/Por cobrar\s*\$60\.00/);
   h.dom.window.close();
 });
